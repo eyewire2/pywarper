@@ -1,0 +1,8 @@
+{
+  "lock": false,
+  "imports": {
+    "three": "npm:three@0.170.0",
+    "three/addons/": "npm:/three@0.170.0/examples/jsm/",
+    "linkedom": "npm:linkedom@0.18.5"
+  }
+}

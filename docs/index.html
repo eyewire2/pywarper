@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>pywarper · flattening the IPL, step by step</title>
+    <meta
+      name="description"
+      content="How pywarper measures the starburst bands of EyeWire II (EW2), builds one map that lays them flat, and flattens a cell through it, one call at a time and in 3D."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M3 11c6-6 20-6 26 0M3 21c6-6 20-6 26 0' stroke='%239d8cf0' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="https://github.com/berenslab/pywarper">pywarper</a>
+      <span class="crumb">flattening the IPL, step by step</span>
+      <select id="cell-select" hidden aria-label="Cell flattened"></select>
+      <a class="out" href="https://github.com/berenslab/pywarper">GitHub</a>
+    </header>
+
+    <div class="layout">
+      <main class="story">
+        <section class="step" data-stop id="intro" data-step="intro">
+          <h1>Flattening the IPL, step by step</h1>
+          <p class="lead">
+            pywarper gives every point of a neuron a depth in the inner
+            plexiform layer (IPL), measured between two reference sheets: the
+            dendrites of the ON and of the OFF starburst amacrine cells (SACs),
+            the bands that ChAT staining shows in light microscopy. The ON band
+            lands at depth 0 and the OFF band at depth 12, wherever the cell
+            lies.
+          </p>
+          <p>
+            The retina does not lie flat in the volume, so depth is not z.
+            pywarper measures both bands from the reconstructed SACs themselves,
+            fills them in where no SAC reaches, adds a layer through the ON SAC
+            somata, and builds one map of the whole volume that lays the bands
+            flat. Any cell is then flattened through that map. This page runs
+            it one call at a time on the starburst cells of
+            <a href="https://eyewire.ai">EyeWire II</a> (EW2), the volume
+            pywarper is made for; the view beside the text shows what each
+            step measures and makes.
+          </p>
+          <dl class="cell">
+            <div><dt>Data</dt><dd><a href="https://eyewire.ai">EyeWire II</a> (EW2)</dd></div>
+            <div><dt>ON SACs</dt><dd data-c="on_cells"></dd></div>
+            <div><dt>OFF SACs</dt><dd data-c="off_cells"></dd></div>
+            <div><dt>Volume, µm</dt><dd data-c="volume"></dd></div>
+            <div><dt>pywarper</dt><dd data-c="pywarper"></dd></div>
+          </dl>
+          <pre><code class="py">import skeliner as sk
+from pywarper import layers, warpers
+
+on = layers.load_cells("sac-on", "{id}/skeleton.npz")
+off = layers.load_cells("sac-off", "{id}/skeleton.npz")
+bands = layers.fit_bands(on, off)
+on_soma = layers.soma_layer("on_soma", on, bands)
+mapping = layers.build_map(bands, [on_soma])
+
+skel = sk.io.load_skeleton("cell.npz")
+skel.convert_unit("um")
+flat = warpers.warp_skeleton(skel, mapping)</code></pre>
+          <p>
+            The map is built once for a volume; flattening a cell is the last
+            call. Below are the calls one at a time, and the steps
+            <code>fit_bands</code> takes inside its one call.
+          </p>
+          <dl class="terms">
+            <dt>Band</dt>
+            <dd>
+              The sheet of one SAC type's dendrites: its height z over each
+              point (x, y) of the volume.
+            </dd>
+            <dt>Gap</dt>
+            <dd>The distance from the ON band up to the OFF band at a point.</dd>
+            <dt>Depth</dt>
+            <dd>
+              Where a point lies between the layers in its own column: 0 on
+              the ON band, 12 on the OFF band, in proportion between them and
+              beyond them. Between the bands a unit of depth is a twelfth of
+              the gap, about <span data-c="depth_unit"></span> µm in this
+              volume.
+            </dd>
+            <dt>z bounds</dt>
+            <dd>
+              Where the imaged volume ends below and above: the bottom bound
+              and the top bound, flat planes at z =
+              <span data-c="z_bounds"></span> µm.
+            </dd>
+          </dl>
+          <figure class="chart">
+            <figcaption id="terms-title"></figcaption>
+            <div id="terms-chart"></div>
+          </figure>
+          <p class="hint">
+            The view: drag to turn, scroll to zoom, right-drag to pan,
+            right-click (or Ctrl-click) a point to centre on it; X, Y and Z look
+            along an axis and R from the other side. The volume is
+            <span data-c="aspect"></span> times wider than it is deep, so z is
+            drawn stretched (<em>Stretch z</em> in the panel); the bar at the
+            view's top right gives the length in x and y at the centre of the
+            view, as it zooms.
+            <em>Flatten</em> moves what is drawn into the flat map that step 7
+            builds. A step about one place opens on it; <kbd>[</kbd>
+            <kbd>]</kbd> or the arrows in the panel go through its places.
+          </p>
+        </section>
+
+        <section class="step" data-stop id="cells" data-step="cells">
+          <h2><span class="n">1</span>The starburst cells</h2>
+          <p>
+            <code>load_cells</code> reads one cell type's skeletons from a
+            folder; the pattern says where one cell's file lies, with
+            <code>{id}</code> for its ID. It keeps what the layers are made of:
+            every node in µm, the cell each node belongs to, and each cell's
+            soma centre and its half-height in z.
+          </p>
+          <p>
+            The ON SACs' dendrites form one sheet and the OFF SACs' another,
+            <span data-c="gap_median"></span> µm above it in the median. Their
+            somata lie on either side, the ON somata below the ON band and the
+            OFF somata above the OFF band. The sheets are not flat: they form
+            a shallow bowl, and where the bowl climbs, the top bound cuts off
+            the OFF band and the OFF somata.
+          </p>
+          <p class="facts">
+            Here: <b data-c="on_cells"></b> ON and <b data-c="off_cells"></b>
+            OFF SACs with <b data-c="on_nodes"></b> and
+            <b data-c="off_nodes"></b> nodes; the view draws
+            <b data-c="drawn_on"></b> and <b data-c="drawn_off"></b> of them,
+            and every soma. <b data-c="off_somata_top"></b> of the
+            <b data-c="off_somata"></b> OFF somata reach the top bound.
+          </p>
+          <pre><code class="py">on = layers.load_cells("sac-on", "{id}/skeleton.npz")
+off = layers.load_cells("sac-off", "{id}/skeleton.npz")
+print(f"{len(on)} ON cells, {len(on.nodes):,} nodes")
+print(f"{len(off)} OFF cells, {len(off.nodes):,} nodes")</code></pre>
+          <details>
+            <summary>Output</summary>
+            <pre class="log" data-log="load_cells"></pre>
+          </details>
+        </section>
+
+        <section class="step" data-stop id="columns" data-step="columns">
+          <h2><span class="n">2</span>Columns</h2>
+          <p>
+            <code>fit_bands</code> measures each band column by column. The
+            columns stand on a lattice every <span data-c="spacing"></span> µm
+            over the map, the volume's square in x and y, and a column is every
+            node within <span data-c="spacing"></span> µm of its lattice point
+            sideways, through the whole height of the volume; so each node
+            counts in about three columns. In each column a band's height is
+            the median z of its nodes there; their 10th and 90th percentiles
+            say how far they spread.
+          </p>
+          <p class="facts">
+            Here: <b data-c="lattice"></b> columns. The view opens on a column
+            that holds both bands and goes on to two that do not hold the OFF
+            band; the disc in each is a band's median, the bar beside it its
+            10th to 90th percentile. In grey round it: the eight columns next to
+            it on the lattice, which overlap it, their nodes, and their own
+            medians as rings.
+          </p>
+          <table class="examples">
+            <thead>
+              <tr><th>Column</th><th>ON nodes</th><th>ON median, µm</th><th>OFF nodes</th><th>OFF median, µm</th></tr>
+            </thead>
+            <tbody id="examples"></tbody>
+          </table>
+        </section>
+
+        <section class="step" data-stop id="held" data-step="held">
+          <h2><span class="n">3</span>Which columns hold a band</h2>
+          <p>
+            A column holds a band when it has at least a tenth of the band's
+            typical node count (the median over the columns with any of its
+            nodes) and when its 10th and 90th percentiles lie at least
+            <span data-c="clip_margin"></span> µm inside both z bounds. A
+            column whose nodes reach a bound is cut off there: part of the band
+            lies beyond the bound and was never imaged, so the median of what is
+            left is off. A column with too few nodes is one that only a few
+            cells reach.
+          </p>
+          <p class="facts">
+            Here: of <b data-c="columns_all"></b> columns, the ON band is held
+            in <b data-c="on_held"></b>, cut off in <b data-c="on_cut"></b> and
+            too thin in <b data-c="on_thin"></b>; the OFF band is held in
+            <b data-c="off_held"></b>, cut off in <b data-c="off_cut"></b> and
+            too thin in <b data-c="off_thin"></b>. A typical column has
+            <b data-c="typical_on"></b> ON and <b data-c="typical_off"></b> OFF
+            nodes, so a column needs <b data-c="needed_on"></b> and
+            <b data-c="needed_off"></b>. Each point in the view is a column's
+            median; where the top bound cuts off the OFF band, the medians of
+            what is left lie below the band.
+          </p>
+        </section>
+
+        <section class="step" data-stop id="gap" data-step="gap">
+          <h2><span class="n">4</span>The gap between the bands</h2>
+          <p>
+            Where a column holds both bands, the gap is its OFF median minus
+            its ON median. Every other column takes the median of the
+            <span data-c="neighbours"></span> nearest measured gaps. The gap is
+            then fitted as one smooth field over the map: a regularised
+            least-squares fit on a grid every 3 µm (gridfit, smoothness
+            <span data-c="smoothness"></span>), read out on a 1 µm lattice. The
+            bands are fitted the same way.
+          </p>
+          <p class="facts">
+            Here: the gap is measured in <b data-c="gap_measured"></b> columns,
+            <b data-c="gap_median"></b> µm in the median (5th to 95th
+            percentile <b data-c="gap_p5"></b> to <b data-c="gap_p95"></b>), and
+            carried into the other <b data-c="gap_carried"></b>. Over the whole
+            map the fitted gap runs from <b data-c="gap_min"></b> to
+            <b data-c="gap_max"></b> µm. The view draws each column's gap on the
+            bottom bound, seen from above.
+          </p>
+        </section>
+
+        <section class="step" data-stop id="bands" data-step="bands">
+          <h2><span class="n">5</span>The two bands</h2>
+          <p>
+            The ON band is fitted through the ON median of every column that
+            holds the ON band and, where a column holds only the OFF band,
+            through its OFF median minus the gap. The OFF band is the ON band
+            plus the gap. So each band is filled in from the other where its
+            own cells do not reach, and the two cannot cross. Beyond both, the
+            fit carries the bands on smoothly to the edge of the map.
+          </p>
+          <p class="facts">
+            Here: <b data-c="both"></b> columns hold both bands,
+            <b data-c="on_only"></b> only the ON band and
+            <b data-c="off_only"></b> only the OFF band. The tissue, where
+            either band is held, is <b data-c="tissue_share"></b> of the map;
+            over it the ON band is observed on <b data-c="on_observed"></b> and
+            the OFF band on <b data-c="off_observed"></b>, and the ON band runs
+            from z = <b data-c="on_z"></b> µm (1st to 99th percentile). Grey on
+            a band: no column held it there, so it is filled in. Where the bowl
+            climbs at the rim, the filled OFF band runs on above the top bound.
+            The view draws the bands over the tissue; the last layer in the
+            panel adds them beyond it, where the fit carries them on to the
+            corners of the map.
+          </p>
+          <pre><code class="py">bands = layers.fit_bands(on, off)
+print(layers.report(bands))</code></pre>
+          <details>
+            <summary>Output</summary>
+            <pre class="log" data-log="fit_bands"></pre>
+          </details>
+          <p>
+            Everything in this and the three steps before is that one call.
+            <code>bands.on</code> and <code>bands.off</code> are layers: a
+            height field on the map's 1 µm lattice, the depth it lands at, and
+            where it was observed; <code>bands.tissue</code> is where either
+            band was held.
+          </p>
+        </section>
+
+        <section class="step" data-stop id="soma" data-step="soma">
+          <h2><span class="n">6</span>A layer through the ON somata</h2>
+          <p>
+            Between the bands, depth is read from the bands alone. Beyond them
+            the two bands can only extend it in a straight line, in units of
+            the local gap, which holds only as far as the tissue there scales
+            with the gap. A layer fitted to cells that lie beyond the bands
+            takes that assumption away: with one, a point's depth is read
+            between the two layers that bracket it in its column.
+          </p>
+          <p>
+            <code>soma_layer</code> fits such a layer through the somata of a
+            cell type, one sample a cell. It keeps the somata at the
+            population's level (within five robust standard deviations of the
+            median) and, of those, the ones with room for the layer: its spread,
+            a soma's half-height and <span data-c="clip_margin"></span> µm to
+            spare between the layer and each z bound. Through them it fits a
+            smooth field of where they lie between the bands (smoothness
+            <span data-c="soma_smoothness"></span>); where the layer has no
+            room, or lies more than <span data-c="soma_reach"></span> µm from a
+            kept soma, the field is held to the median of the
+            <span data-c="soma_neighbours"></span> nearest. The layer lands at
+            the kept somata's median depth.
+          </p>
+          <p class="facts">
+            Here: <b data-c="soma_used"></b> somata kept,
+            <b data-c="soma_no_room"></b> without room and
+            <b data-c="soma_off_level"></b> off the level. The layer lands at
+            depth <b data-c="soma_depth"></b>, is observed over
+            <b data-c="soma_observed"></b> of the tissue, and runs from depth
+            <b data-c="soma_field"></b> across it.
+          </p>
+          <pre><code class="py">on_soma = layers.soma_layer("on_soma", on, bands)
+print(layers.report(bands, [on_soma]))</code></pre>
+          <details>
+            <summary>Output</summary>
+            <pre class="log" data-log="soma_layer"></pre>
+          </details>
+          <p>
+            For a type that stratifies in a narrow sheet,
+            <code>stratum_layer</code> does the same with its dendrites: it
+            finds the peak of the cells' depth profile under the two bands and
+            its half width, and fits the layer through the nodes near the peak,
+            column by column as the bands are fitted. The map on this page uses
+            the two bands and the ON soma layer.
+          </p>
+          <pre><code class="py">a17 = layers.load_cells("a17-large", "{id}/skeleton.npz")
+a17_layer = layers.stratum_layer("a17", a17, bands)</code></pre>
+        </section>
+
+        <section class="step split" id="map" data-step="map">
+          <div class="part" data-stop data-at="0">
+            <h2><span class="n">7</span>The map</h2>
+            <p>
+              <code>build_map</code> lays each band flat. It samples the band
+              on a lattice every <span data-c="jump"></span> µm over the whole
+              map, the tissue and the fill alike, divides the lattice into
+              triangles, and solves for the flat position of every vertex: the
+              least-squares conformal map (Lévy et al. 2002) lets each triangle
+              turn and scale but keeps its angles as well as a curved sheet
+              allows, in one sparse linear solve.
+            </p>
+            <p>
+              A conformal map is fixed only up to moving, turning and scaling
+              the plane, so some vertices are pinned: the
+              <span data-c="anchors"></span> around the edge of the map, its
+              corners and the ends of the lines a quarter, half and three
+              quarters across. One linear map, shared by both bands, places
+              them: it lays the bands' best-fitting plane flat, scaled so that
+              the pinned lines keep, on average, the length they have along the
+              bands. Last, the OFF band's map is shifted onto the ON band's
+              where the two bands are flattest.
+            </p>
+            <p>
+              The map runs through the bands beyond the tissue too, out to the
+              corners of the map where the pins sit, so the view shows them
+              here.
+            </p>
+            <p class="facts">
+              Here: <b data-c="vertices"></b> vertices a band. Across the
+              tissue the map keeps lengths to <b data-c="length_on"></b> (ON)
+              and <b data-c="length_off"></b> (OFF), the 1st to 99th percentile
+              of the local length scale, and angles to
+              <b data-c="anisotropy"></b> (anisotropy, 99th percentile).
+            </p>
+          </div>
+          <div class="part" data-stop data-at="1">
+            <p>
+              Here the view moves the bands into the map: each band lies flat
+              at its median height, and the grid drawn on it every 50 µm stays
+              square. The pins go where the linear map put them.
+            </p>
+            <pre><code class="py">mapping = layers.build_map(bands, [on_soma], verbose=True)
+print(layers.report(bands, [on_soma], mapping))
+layers.save_map(mapping, "map.npz")</code></pre>
+            <details>
+              <summary>Output</summary>
+              <pre class="log" data-log="build_map"></pre>
+            </details>
+            <p>
+              The map is a dict of arrays: the bands and the extra layers on
+              the 1 µm lattice, the flat position of every vertex of both
+              bands, where each layer was observed, and the volume's z bounds.
+              <code>save_map</code> writes it to one <code>.npz</code> that is
+              read without pickle, with a record of how it was made;
+              <code>load_map</code> reads it back.
+            </p>
+          </div>
+        </section>
+
+        <section class="step split" id="warp" data-step="warp">
+          <div class="part" data-stop data-at="0">
+            <h2><span class="n">8</span>Flattening a cell</h2>
+            <p>
+              The cell shown: <span data-c="cell_label"></span> (segment
+              <span data-c="cell_id"></span>; the menu at the top offers
+              others). Its nodes spread over <b data-c="cell_extent"></b> µm
+              and, in the volume, run from z = <b data-c="cell_raw_z"></b> µm
+              (1st to 99th percentile).
+            </p>
+            <p>
+              <code>warp_skeleton</code> moves every node of a skeleton through
+              the map. Only the bands' lattice vertices have flat positions, so
+              a node takes its own from the vertices around it: those of both
+              bands within 5 µm of it in x and in y, to which it fits each flat
+              coordinate by least squares as a quadratic in x and y plus z
+              times another (twelve coefficients), evaluated at the node.
+            </p>
+          </div>
+          <div class="part" data-stop data-at="1">
+            <p>
+              The node's depth comes from its column alone: from where it lies
+              between the two layers that bracket it there (the ON soma layer,
+              the ON band, the OFF band), in proportion between them and with
+              the outermost interval carried on beyond them. Last, z is scaled
+              so that the ON band sits at 0 and the OFF band at 12.
+            </p>
+            <p class="facts">
+              Here: <b data-c="cell_nodes"></b> nodes; flattened, they lie at
+              depth <b data-c="cell_depth"></b> (1st to 99th
+              percentile)<span data-c="cell_soma"></span>.
+            </p>
+            <pre><code class="py">skel = sk.io.load_skeleton("cell.npz")
+skel.convert_unit("um")
+flat = warpers.warp_skeleton(skel, mapping, verbose=True)</code></pre>
+            <details>
+              <summary>Output</summary>
+              <pre class="log" data-log="warp_skeleton"></pre>
+            </details>
+            <p>
+              <code>flat</code> is a skeliner skeleton with x and y in µm in
+              the map's frame and z in depth; <code>flat.extra</code> keeps the
+              nodes before z was scaled and the bands' median heights.
+              <code>pywarper.unwarper.unwarp_skeleton(flat, mapping)</code>
+              moves a flattened skeleton back into the volume.
+            </p>
+          </div>
+        </section>
+
+        <section class="step" data-stop id="profile" data-step="profile">
+          <h2><span class="n">9</span>Depth profiles</h2>
+          <p>
+            <code>warp_skeleton</code> also profiles the flattened cell: its
+            cable length and its volume per depth bin
+            (<span data-c="bin_size"></span> wide unless set), as a histogram
+            and smoothed by gridding with a Kaiser–Bessel kernel, and the
+            highest-density region that holds 95% of it.
+          </p>
+          <figure class="chart">
+            <figcaption id="profile-title"></figcaption>
+            <div id="profile-chart"></div>
+          </figure>
+          <p class="facts">
+            Here: the cable peaks at depth <b data-c="profile_peak"></b>; its
+            95% region is <b data-c="profile_hdr"></b><span
+              data-c="profile_soma"
+            ></span>.
+          </p>
+          <pre><code class="py">zp = flat.extra["z_profiles"]["length"]  # or ["volume"]
+print(zp["hdr"])</code></pre>
+          <details>
+            <summary>Output</summary>
+            <pre class="log" data-log="z_profile"></pre>
+          </details>
+        </section>
+
+        <section class="step" data-stop id="coverage" data-step="coverage">
+          <h2><span class="n">10</span>Where the data end</h2>
+          <p>
+            The map knows where the volume's z bounds lie and where each layer
+            was observed, so the warp keeps a record of both for every node:
+            <code>flat.extra["coverage"]</code> holds the depth range the
+            volume covers in the node's column and whether each band and layer
+            was observed there. Flattened, the volume's flat bounds bend: where
+            the bowl climbs to the rim, the top bound comes down toward the
+            bands. <code>get_coverage</code> sums the record up as shares of
+            the cell's cable.
+          </p>
+          <p class="facts">
+            Here: across the tissue the top bound lies at depth
+            <b data-c="top_depth"></b> and the bottom bound at
+            <b data-c="bottom_depth"></b> (1st to 99th percentile). Of this
+            cell's cable, <b data-c="cut_above"></b> lies in columns where the
+            volume ends below the top of its profile, depth
+            <b data-c="extent_top"></b>, and <b data-c="off_unsupported"></b>
+            where the OFF band is filled in.
+          </p>
+          <pre><code class="py">cov = warpers.get_coverage(flat, zp["extent"])
+print({k: round(v, 3) for k, v in cov.items()})</code></pre>
+          <details>
+            <summary>Output</summary>
+            <pre class="log" data-log="get_coverage"></pre>
+          </details>
+        </section>
+
+        <section class="step" data-stop id="reuse" data-step="reuse">
+          <h2><span class="n">11</span>Once a volume, then every cell</h2>
+          <p>
+            The layers and the map are made once for a volume and saved;
+            every cell is flattened through the saved map.
+            <code>layers.report</code> says what the layers and the map amount
+            to, as above.
+          </p>
+          <pre><code class="py">bands = layers.fit_bands(on, off)
+on_soma = layers.soma_layer("on_soma", on, bands)
+layers.save_layers(bands, [on_soma], "layers.npz")
+layers.save_map(layers.build_map(bands, [on_soma]), "map.npz")
+
+# later, for any cell of the volume
+mapping = layers.load_map("map.npz")
+skel = sk.io.load_skeleton("cell.npz")
+skel.convert_unit("um")
+flat = warpers.warp_skeleton(skel, mapping)</code></pre>
+          <p>
+            The method is that of
+            <a href="https://doi.org/10.1038/ncomms4512">Sümbül et al. (2014)</a>
+            and their <a href="https://github.com/uygarsumbul/rgc">MATLAB
+            code</a>: bands fitted to the ChAT sheets, each flattened by a
+            least-squares conformal map, and arbors carried along by local
+            polynomial fits. pywarper measures the bands from the SACs, fills
+            them in, adds depth layers, pins the maps around their edge, and
+            maps a whole volume at once.
+          </p>
+          <footer class="foot">
+            Built with pywarper <span data-c="pywarper"></span> and skeliner
+            <span data-c="skeliner"></span> on <span data-c="built"></span> by
+            <code>docs/build.py</code>.
+            <a href="https://github.com/berenslab/pywarper">pywarper on GitHub</a>
+            · <a href="https://pypi.org/project/pywarper/">PyPI</a>
+          </footer>
+        </section>
+      </main>
+
+      <aside class="stage" aria-label="3D view of the volume">
+        <div id="view" class="view"></div>
+        <div class="hud">
+          <div class="hud-head">
+            <strong id="hud-title"></strong>
+            <span id="hud-stage"></span>
+          </div>
+          <ul id="hud-legend" class="legend"></ul>
+          <div id="hud-ramp" class="ramp" hidden>
+            <span id="ramp-lo"></span>
+            <span id="ramp-bar" class="ramp-bar"></span>
+            <span id="ramp-hi"></span>
+          </div>
+          <div class="row" id="row-flatten">
+            <label for="flatten" title="From the volume to the flat map">Flatten</label>
+            <input id="flatten" type="range" min="0" max="1" step="0.01" value="0" />
+          </div>
+          <div class="row">
+            <label for="stretch" title="How much z is stretched">Stretch z</label>
+            <input id="stretch" type="range" min="1" max="8" step="0.5" value="4" />
+            <span id="stretch-value" class="num">4×</span>
+          </div>
+          <div class="row nav">
+            <span id="hud-sites" class="sites">
+              <button type="button" id="site-prev" aria-label="Previous place">‹</button>
+              <span id="site-label"></span>
+              <button type="button" id="site-next" aria-label="Next place">›</button>
+            </span>
+            <button type="button" id="whole" class="whole">Whole map</button>
+          </div>
+          <details class="keys">
+            <summary>Controls</summary>
+            <p>
+              Drag: turn · scroll: zoom · right-drag: pan · right-click or
+              Ctrl-click: centre on a point · X Y Z: look along an axis, R:
+              from the other side · [ ]: the step's places · F: focus
+            </p>
+          </details>
+        </div>
+        <div id="loading" class="loading">Loading the volume …</div>
+      </aside>
+    </div>
+  </body>
+</html>
