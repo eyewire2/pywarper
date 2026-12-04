@@ -366,8 +366,11 @@ def _fit_sac_surface_gridfit(
         gamma=gamma,
     ).fit()
 
+    # The grid gridfit returns, not the nodes it was given: it moves an edge node
+    # out to any data lying past it.
+    xgrid, ygrid = np.asarray(g.xgrid), np.asarray(g.ygrid)
     zmesh, xmesh, ymesh = resample_zgrid(
-        xnodes, ynodes, np.asarray(g.zgrid), xmax, ymax, backward_compatible
+        xgrid[0], ygrid[:, 0], np.asarray(g.zgrid), xmax, ymax, backward_compatible
     )
 
     summary: dict[str, Any] = {
