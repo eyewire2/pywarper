@@ -1,4 +1,4 @@
-"""The GAM fitter for SAC surfaces, and the return type both fitters share."""
+"""The SAC surface fitters, GAM and gridfit, and the return type they share."""
 
 import numpy as np
 import pytest
@@ -191,3 +191,21 @@ def test_backward_compatible_grid_is_one_based(chat_band):
     assert bc.zmesh.shape == (round(float(x.max())), round(float(y.max())))
     assert np.allclose(bc.xmesh[:, 0], np.arange(1, bc.zmesh.shape[0] + 1))
     assert np.allclose(bc.ymesh[0, :], np.arange(1, bc.zmesh.shape[1] + 1))
+
+
+@pytest.mark.parametrize("backward_compatible", [False, True])
+@pytest.mark.parametrize(
+    "xspan, yspan",
+    [((-8, 60), (1, 40)), ((1, 68), (1, 40)), ((1, 60), (-8, 40)), ((1, 60), (1, 48))],
+    ids=["below x", "past xmax", "below y", "past ymax"],
+)
+def test_gridfit_reads_out_on_the_nodes_it_moved(xspan, yspan, backward_compatible):
+    """Data past the node range move gridfit's edge node out to them, and the
+    surface is read out where that node now is: a plane comes back exact."""
+    x, y = np.meshgrid(np.linspace(*xspan, 35), np.linspace(*yspan, 25))
+    x, y = x.ravel(), y.ravel()
+    z = 5.0 + 0.3 * x + 0.1 * y
+    s = fit_sac_surface(
+        x, y, z, xmax=60, ymax=41, backward_compatible=backward_compatible
+    )
+    assert np.allclose(s.zmesh, 5.0 + 0.3 * s.xmesh + 0.1 * s.ymesh, atol=1e-9)
